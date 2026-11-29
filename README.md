@@ -1,4 +1,4 @@
-# bloodylinux
+# bloodyctl
 
 Configure the A4Tech Bloody V7M mouse on Linux. The official software is
 Windows-only, and without it the double/triple-click modes on the top buttons
