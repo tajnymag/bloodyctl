@@ -1,6 +1,6 @@
 # Bloody "ProfileFlash" format (V7M, SN8, fw 0x010/F5)
 
-Source: BloodyWorkShop8.exe. The compiler is 0x61bdb8 (its output elements carry Chinese comments, which give the layout below). The single-instruction assembler is 0x60ec6c, the opcode-text→word conversion is 0x613538, and the writer is 0x43b1e8. Reference code: `profile_format.py`.
+Source: BloodyWorkShop8.exe. The compiler is 0x61bdb8 (its output elements carry Chinese comments, which give the layout below). The single-instruction assembler is 0x60ec6c, the opcode-text→word conversion is 0x613538, and the writer is 0x43b1e8. Reference code: `bloodyctl/profile.py`.
 
 ## Status: what is validated
 
