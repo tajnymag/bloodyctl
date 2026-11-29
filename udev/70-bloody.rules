@@ -1,0 +1,3 @@
+# A4Tech Bloody mice: give the logged-in user access to the hidraw config
+# interface (needed by bloodyctl).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="09da", TAG+="uaccess"

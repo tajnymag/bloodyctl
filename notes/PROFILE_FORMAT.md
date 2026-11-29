@@ -1,0 +1,135 @@
+# Bloody "ProfileFlash" format (V7M, SN8, fw 0x010/F5)
+
+Source: BloodyWorkShop8.exe. The compiler is 0x61bdb8 (its output elements carry Chinese comments, which give the layout below). The single-instruction assembler is 0x60ec6c, the opcode-text→word conversion is 0x613538, and the writer is 0x43b1e8. Reference code: `profile_format.py`.
+
+## Status: what is validated
+
+**Validated against the live mouse** (read-only `0x2f` reads; the first 4 words of every 0x80-aligned block inside the profile area are readable):
+
+| addr | live words | model |
+|---|---|---|
+| 0x1b00 | a4a4 ffff d27a 0190 | header (marker, w1, sum, weighted sum) |
+| 0x1b80 | 2501 2401 2502 2402 | mouse key table at offset 0x80 = L press/release, R press/release |
+| 0x1c00 / 0x1c80 | 2109 2009 210a 200a / 215a 205a 2162 2062 | keyboard table (keydown k / keyup k pairs) |
+| 0x1d00 | 00bc 00bc 00bc 0203 | keyboard root table (3 profiles → table at offset 0xbc) |
+
+With the section order below, these four reads fix the stock profile at **3 profiles** and **84 macro words**: mouse table at 0x80, keyboard table at 0xbc, keyboard root at 0x200. Every other position fits. This validates:
+- the section order
+- the press/release pair layout
+- deduplication of the mouse and keyboard tables
+- wheel tables *not* deduplicated (2 words per profile)
+- root tables = per-profile word offsets relative to 0x1b00
+
+**Checksum validation of a whole image was NOT possible.** The stock image contains 84 words of compiled macros (the multi-shot fire scripts), and I did not decode the macro compiler (0x610f90 / 0x62aee4 / 0x62b890). The checksum algorithm itself is read straight from the code (0x62341d..0x623689) and is the same as the sense block's.
+
+**Guesses:**
+- wheel slot order
+- the word for "Sensitivity Cycle"
+- the contents of the SLED tail
+- buttons 6-8
+- header option and debounce values
+- keyboard table contents (I use all NULL; the index→HID order is not a static table in the exe)
+
+## Layout
+
+Word offsets are relative to the base, 0x1b00 (opcode 0x05 info bytes 6-7). P is the profile count. Each part below is emitted in order.
+
+1. **Header**, 16 words:
+   - w0 = ffff (the commit marker a4a4 is written last)
+   - w1 = ffff (the current app also writes a4a4 here last; the stock mouse has ffff)
+   - w2 = Σ w[i] for i ≥ 4, mod 2¹⁶
+   - w3 = Σ i·w[i] for i ≥ 4, mod 2¹⁶
+   - w4 = (P−1)<<8 | current profile index
+   - w5 = option: b7 = swap left/right, b6 = disable hardware profile switch, b2/b3/b4 = other flags (default 0 in my builder)
+   - w6 = key debounce (Sensitivity.log `KeyDebounce=1`)
+   - w7 = root of mouse tables
+   - w8 = root of wheel tables
+   - w9 = root of keyboard tables
+   - w10 = backlight start
+   - w11 = shoot table start
+   - w12 = ffff (reserved)
+   - w13 = SLED root
+   - w14 = MCU index table (0 without norflash)
+   - w15 = norflash jumptable count (0)
+2. **Macros**: compiled scripts referenced by key entries as `0xc010+N` ("goto N"). Supported by bloodyctl/profile.py. Hardware-verified: a key or shoot word 0xc000|offset jumps to a macro at that word offset from 0x1b00. This works both right after the header and at the end of the image.
+3. **Shoot table**, 22 words:
+   - 8 press words (shoot 1 is fixed `0x262e`), then 8 release words (shoot 1 fixed null)
+   - shoot 1 parameter word = 0; shoot 2-4 parameter words = recoil<<8 | interval (default 0x0064)
+   - 1 unused word = 0
+   - 1 flags word: b8 = key9 long press, b0 = key9 double click
+4. **Backlight**, 2 words per profile: `effect<<8 | R`, `G<<8 | B`.
+   - **This is the colour feature.** Each hardware profile has a wheel LED colour. Colours come from BackLight.log `Profile{p}_RGB` (COLORREF 0x00BBGGRR, so R is the low byte); the defaults are red, green, yellow, blue, cyan, magenta, white.
+   - `effect` = `BackLight_EffectIndex` (default 1).
+   - The wheel colour change you see when pressing the top buttons is the active profile or mode indicator; with P=1 there is a single colour.
+5. **Mouse key tables**: 24 triggers × (press word, release word). This is Trigger001..024 from Mouse.xml. Identical profiles share one table. They are followed by a mouse root of P words (each the table offset).
+6. **Wheel**: P × 2 words (two slots: the second comes from MouseScrollUp, the first from MouseScrollDown). Then the wheel root of P words. Defaults are wheeldown 0x262c and wheelup 0x262b; the order is a guess, so swap if scrolling is inverted.
+7. **Keyboard tables**: 162 × (press, release), deduplicated, then the keyboard root of P words. The stock table is an identity mapping (keydown k / keyup k) in an unknown key order. Presumably the mouse ignores it.
+8. **SLED tail** (internal-flash branch, 0x6225cb):
+   - for each of 5 modes: the mode's effect content, then an `a4a4` terminator
+   - then the SLED root: 5 × (L = mode start offset, H = 0)
+   - The stock profile has non-empty content (word 0x203 = 0x0203), generated by 0x62e6f0. My builder emits empty modes (just the terminators). Low risk, but unvalidated.
+
+Every element's "address" field is ignored by the writer. The image is simply the values in order.
+
+## Key entry words (assembler 0x60ec6c)
+
+| meaning | word |
+|---|---|
+| null (no function) | 0x262e |
+| left / right / middle / button4 / button5, down | 0x2501 / 0x2502 / 0x2504 / 0x2508 / 0x2510 |
+| left / right / middle / button4 / button5, up | 0x2401 / 0x2402 / 0x2404 / 0x2408 / 0x2410 |
+| buttons 6-8 | none in the assembler; 0x25xx/0x24xx is a button bit mask and interface 1 reports 8 buttons, so 0x2520/0x2540/0x2580 (down) and 0x2420/0x2440/0x2480 (up) are a plausible **untested** guess. Linux would see BTN_FORWARD / BTN_BACK / BTN_TASK. |
+| keyboard key, HID usage page 7 | down 0x2100+u, up 0x2000+u. Modifiers e0..e7: down 0x2300\|(1<<(u−e0)), up 0x2200\|mask. XML Simulator 6 Object = HID usage (Keyboard.xml: Object 72 = Pause = 0x48). The boot keyboard interface accepts usages 0..0xa4, so F13-F24 (0x68-0x73) are safe choices for "extra buttons". |
+| consumer key | down 0x3400+u, up 0x3000+u |
+| system key | down 0x3900+u, up 0x3800+u (Simulator 8; Power = 0x81) |
+| wheel up / down | 0x262b / 0x262c |
+| dpi up / down / + / − | 0x2626 / 0x2624 / 0x2627 / 0x2625. "Sensitivity Cycle" (Simulator 15 Object 2) is probably dpi up (unverified). |
+| sniper (accurate) in / out | 0x2628 / 0x2629. Simulator 27: press = in, release = out. |
+| profile recycle / up / down | 0x262a / 0x2622 / 0x2623 |
+| LED change up / down / rotation | 0x2618 / 0x2619 / 0x261a |
+| shoot (fire mode) index 1..8 | 0x2610..0x2617. Simulator 26 Object n. Stock Trigger009-012 = index 1-4: these are the top buttons' fire-mode selectors. |
+| report rate / sensor lift / lockrightkey / stop / macroending | 0x260e / 0x260f / 0x260d / 0x262d / 0x262f |
+| delay n ms (n ≤ 999) / delays n (n ≤ 255) | 0x2800+n / 0x2700+n (macros only) |
+| goto macro N | 0xc010+N (internal) |
+
+How a trigger becomes a word:
+- If the trigger's script is a single instruction, the press word is that instruction and the release word is the release script's single instruction (e.g. leftup), or null.
+- If the trigger has no script, both words are 0x262e.
+- If the script has several instructions, it is compiled as a macro and the key entry gets `0xc010+N`.
+
+Simulator 9 Objects 1-5 are left / right / middle / 4 / 5; Object 9 with Action 3 or 4 is wheel up or down.
+
+**The physical button behind each Trigger index (6-24) is unknown.** `discovery_mapping()` maps triggers 6-17 to F13-F24 and 18-24 to keypad 1-7. Flash it and press the buttons to learn the mapping.
+
+## Write sequence (0x43b1e8, internal flash, no norflash)
+
+1. Opcode 0x20 with b7=1, polled until the reply byte is 0 (`flash_mode(True)`); then wait 3 ms.
+2. For off = 0, 16, 32, …: write `0x2f` with b2=((16−1)<<3)|1, b3/b4 = (0x1b00+off) hi/lo, b5=0x80, data = 16 words (the last chunk is zero-padded). Nothing is erased explicitly; page erase is implied, as with the sense block.
+3. Write `0x2f` with n=1, b5=0x00: a4a4 at 0x1b00. The current app also writes a4a4 at 0x1b01.
+4. Opcode 0x20 with b7=0. The app then sends opcode 0x0e (via 0x43af8c); this is optional.
+5. Verify: read `0x2f` at 0x1b00, 0x1b80, …. Each read returns the first 4 words of that 128-word block. Compare them with the image (`verify_profile`).
+
+Before writing, the app skips the write if the header already matches its computed sum and weighted sum. It also checks that the image fits: 0x2700−0x1b00−0x200 words, with a further 0x200 subtracted on some models (0x43f3c8).
+
+## Not covered
+
+The macro compiler, so the stock fire-mode bursts and multi-step macros are lost (shoot scripts are written as null). The SLED effect content and the keyboard key order are not covered either. There is no norflash path for this device.
+
+## Fire modes / macros (shoot table) — added after hardware tests
+
+**Hardware-confirmed (coordinator):** top buttons = Trigger009/010/011 (front→rear), side = 4/5, wheel slot order correct. With SHOOT_INDEX(n) active the firmware runs shoot-n press/release words *in place of the left button* (n≥2); NULL = nothing (explains the "no click in modes 2+" symptom). Shoot 1 is fixed NULL = normal left click. The backlight colour words have no visible effect on the V7M; the wheel colour follows the fire-mode index.
+
+**Which generator the app uses** (compiler 0x61c64f loop over 7 shoot slots i=0..6 → shoot 2..8; obj+0x10b50+i*0x34): selected by the *current core* (writer `[0x85c8]` → compiler `[0x10e48]`):
+- core 1, 2, 4 → 0x62aee4: shoot 2/3/4 press = burst macros, release = `null`; shoot 5..8 empty (null). Source text (string table @0x14e8754):
+  - shoot 2: `LeftDown 1, delay 25, LeftUp 1, delay 85, LeftDown 1, delay 25, LeftUp 1, MacroEnding`
+  - shoot 3: same with 3 clicks, shoot 4: 4 clicks.
+  - assembled: `2501 2819 2401 2855 2501 2819 2401 262f` (8 words), 12 and 16 words for 3/4 clicks → 36 macro words total.
+- core 3 → 0x62b890: "high-language" scripts using `core_var 0`, `var VarH = VarH & 2`, `if VarH != 0 rgoto -3`, `shoot exec_delay`, `shoot enable_mover`, `mover x y`, `shoot move_recovery`, `delay 16`, `stop`, `macroending` (recoil/auto-fire scripts that read the param words). Not decoded to words. The stock profile's 84 macro words are consistent with this path (≈21 words × 4), i.e. it was built for core 3; on the mouse it produced no clicks (likely because those scripts rely on core-3 state/firmware the running core does not provide — speculation).
+- So the burst **count lives in the macro itself** (number of LeftDown/LeftUp pairs). The param words (recoil<<8|interval, default 0x0064) are only consumed by the core-3 `shoot exec_delay`/mover instructions; the simple macros ignore them.
+
+**Macro instruction words** (all single words, assembled 1:1 by 0x60ec6c, called per line from 0x610f90):
+mouse/key/consumer/dpi/profile words as in the table above; `delay n` 0x2800+n (n≤999 ms); `delays n` 0x2700+n (n≤255); `macroending` 0x262f; `stop` 0x262d; `null` 0x262e; `goto` → 0xc010+N; `rgoto r` = r & 0x1fff (relative); `rgoto_24bit` 0x3a00+(r>>16) followed by data; `toggleonoffjump` 0x2621; `var` ops 0x8900+((op-1)<<8)+var (op: 1 +,2 −,3 and,4 or,5 xor); `if var ==/!= …` 0x8e00/0x8f00/0x8600/0x8700+var; `core_var` 0x9007; `shoot exec_delay` 0x2608, `enable_mover` 0x2609, `move_recovery` 0x260a, `toggleaxisy` 0x260b, `paynxlimit` 0x260c; `mover x y` 0x4000+((x&0x7f)<<7)+(y&0x7f). Lines with Simulator → single instruction become direct key words (no macro).
+
+**Validation status**
+- Macro placement/encoding (`0xc010+N`, stream at offset 16, one word per line, macroending terminator) is read directly from the compiler/assembler; `firemode_profile()` produces exactly what the app would produce on core 1/2/4 for counts 2/3 (+ mapping). Not yet hardware-tested at the time of writing.
+- Reproducing the stock checksum (d27a/0190) is **blocked**: needs (a) the core-3 62b890 script words (84 words) and (b) the keyboard table key order (weighted sum is order-dependent; the order is not a static table in the exe).

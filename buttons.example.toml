@@ -1,0 +1,19 @@
+# Copy to ~/.config/bloodyctl/buttons.toml, then run `bloodyctl buttons`.
+# Stored in the mouse itself; works without any daemon.
+#
+# Buttons: left right middle back forward top1 top2 top3 (top1 = front-most)
+# Actions: fire:1..8 (select fire mode; wheel colour shows it), button:1..5,
+#          key:<name> (a-z, 0-9, f1-f24, kp0-kp9, enter, esc, space, tab,
+#          home, end, pageup, pagedown, up/down/left/right, volumeup,
+#          volumedown, mute, leftctrl, ...), dpi-up, dpi-down, sniper,
+#          profile-cycle, wheel-up, wheel-down, disabled
+[buttons]
+top1 = "fire:1"
+top2 = "fire:2"
+top3 = "fire:3"
+
+# Clicks sent per left click in each fire mode (mode 1 is always 1).
+[firemode]
+counts = [1, 2, 3, 4]
+press_ms = 25      # how long each click is held
+interval_ms = 85   # gap between clicks
